@@ -1,13 +1,6 @@
-# devflow 部署定義。DEVFLOW_* 來自 .devflow/config.env（deploy.sh 載入）。
-services:
-  app:
-    image: ${DEVFLOW_IMAGE}
-    build:
-      context: ..
-      labels:
-        org.opencontainers.image.revision: "${DEVFLOW_SOURCE_SHA}"
-    env_file:
-      - .env
-    ports:
-      - "127.0.0.1:${DEVFLOW_PORT}:${DEVFLOW_APP_PORT}"
-    restart: unless-stopped
+# NVIDIA Auto Ontology, Apache-2.0; local modifications in compose.local.yml.
+# Full upstream commit, not a moving tag. Requires Compose with Git includes.
+include:
+  - path:
+      - https://github.com/NVIDIA/auto-ontology.git#25318762ed36b717b4d87a6826e09ea42fccef3f:docker-compose.yml
+      - ./compose.local.yml

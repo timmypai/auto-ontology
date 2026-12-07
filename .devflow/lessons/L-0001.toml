@@ -1,0 +1,9 @@
+id = "L-0001"
+title = "匯入成功不代表 term 會在網頁列表出現"
+event = "https://github.com/timmypai/auto-ontology/actions/runs/47784294393"
+root_cause = "合成 term 的 represents 為空，上游 dal/terms.py 的 _semantic_terms 要求至少一個代表資料表；匯入回報 created.terms=1，但列表 total=0。只改定位器不能修正缺少關聯的測試資料。"
+category = "verification"
+
+[enforcement]
+kind = "journey"
+ref = ".devflow/verify.sh::t_e386dd29/AC-1.S1"
