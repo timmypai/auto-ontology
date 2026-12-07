@@ -51,7 +51,8 @@ try {
       await page.getByText('Import Summary', { exact: true }).waitFor();
     }
     await page.goto(`${origin}/terms`);
-    const card = page.getByRole('button').filter({ has: page.getByRole('heading', { name: identifier, exact: true }) });
+    // The upstream card has role=button, which makes descendant headings presentational.
+    const card = page.getByRole('button').filter({ has: page.getByText(identifier, { exact: true }) });
     await card.waitFor();
     assert.equal(await card.count(), 1);
     await card.getByText(description, { exact: true }).waitFor();
