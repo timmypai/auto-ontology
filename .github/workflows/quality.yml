@@ -1,0 +1,79 @@
+name: advisory metrics
+# Independent evidence for the reviewer, never the required project lint (`ci.yml` / `quality`).
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  metrics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: unclebob tools
+        run: |
+          for t in crapper:c757ec79a6c15dc815238bbd9c2f4601eb54d3cc \
+                   dryer:66ff6d21a42c04afcad89c78a80066176d1294b0 \
+                   mutator:830ec7e9c39664d753f8699015bc796df67727b9; do
+            d="$RUNNER_TEMP/ub/${t%%:*}"
+            git init -q "$d"
+            git -C "$d" fetch -q --depth 1 "https://github.com/unclebob/${t%%:*}" "${t#*:}"
+            git -C "$d" checkout -q FETCH_HEAD
+            "$d/${t%%:*}" --help >/dev/null   # first run creates the tool's .venv
+          done
+      - name: complexity, duplication and mutation evidence
+        env:
+          UB_TOOLS: ${{ runner.temp }}/ub
+          QUALITY_BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: |
+          mkdir -p .metrics
+          cov=(--no-coverage)
+          if [[ -x .devflow/coverage.sh ]]; then
+            .devflow/coverage.sh >.metrics/coverage.txt 2>&1
+            cov=(--use-existing-coverage)
+          fi
+          "$UB_TOOLS/crapper/crapper" "${cov[@]}" >.metrics/crap.txt 2>&1
+          "$UB_TOOLS/dryer/dryer" --threshold 0.8 >.metrics/dry.txt 2>&1
+          git diff --name-only --diff-filter=AM -z "$QUALITY_BASE"...HEAD >"$RUNNER_TEMP/changed-files"
+          changed=()
+          while IFS= read -r -d '' path; do
+            [[ $path =~ \.(py|ts|tsx|js|jsx|mjs|cjs|go|rs|java|clj|cljs|cljc)$ ]] || continue
+            [[ $path =~ (^|/)(tests?|spec|vendor|node_modules|target)/|(^|/)(test_[^/]*|[^/]*_test\.[a-z]+|[^/]*\.(test|spec)\.[a-z]+)$ ]] && continue
+            changed+=("$path")
+          done <"$RUNNER_TEMP/changed-files"
+          if [[ ! -x .devflow/coverage.sh ]]; then
+            echo "mutation not measured: configure .devflow/coverage.sh" >.metrics/mutate.txt
+          elif ((${#changed[@]})); then
+            rc=0
+            "$UB_TOOLS/mutator/mutator" "${cov[@]}" --test-command 'bash .devflow/test.sh' "${changed[@]}" >.metrics/mutate.txt 2>&1 || rc=$?
+            echo "exit $rc (0 all killed, 2 baseline tests failed, 3 survivors)" >>.metrics/mutate.txt
+            [[ $rc == 0 || $rc == 3 ]] || exit "$rc"
+          else
+            echo "no changed source files" >.metrics/mutate.txt
+          fi
+          for metric in crap dry mutate; do
+            { echo "### $metric (advisory)"; echo '```'; tail -n 40 ".metrics/$metric.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: devflow-quality-${{ github.event.pull_request.head.sha || github.sha }}
+          path: .metrics
+          if-no-files-found: ignore
+          include-hidden-files: true
