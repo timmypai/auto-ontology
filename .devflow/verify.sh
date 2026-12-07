@@ -214,8 +214,9 @@ assert (p / 'volume.before').read_text() == (p / 'volume.after').read_text()
 assert (p / 'import.png').stat().st_size > 0 and (p / 'read.png').stat().st_size > 0
 print('PASS new browser sessions and dedicated DB retain identical live ID, portable ID, and content')
 PY
-  cp "$W/import.png" "$W/read.png" "$E/shots/"
-  cp "$W/import.json" "$W/read.json" "$W/db.before" "$W/db.after" "$W/volume.after" "$E/logs/"
+  mkdir -p "$E/shots/$(basename "$W")" "$E/logs/$(basename "$W")"
+  cp "$W/import.png" "$W/read.png" "$E/shots/$(basename "$W")/"
+  cp "$W/import.json" "$W/read.json" "$W/db.before" "$W/db.after" "$W/volume.after" "$E/logs/$(basename "$W")/"
 }
 ac1_given() {
   ao_guard

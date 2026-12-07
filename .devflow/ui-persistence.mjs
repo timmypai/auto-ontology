@@ -33,7 +33,7 @@ try {
     console.log('PASS fresh browser login; synthetic term absent');
   } else {
     if (mode === 'import') {
-      await page.getByLabel('Upload a Auto Ontology or Apache Ossie model YAML file').setInputFiles('/fixture/model.yaml');
+      await page.getByRole('button', { name: 'Upload a Auto Ontology or Apache Ossie model YAML file', exact: true }).locator('input[type=file]').setInputFiles('/fixture/model.yaml');
       for (const label of ['Replace Existing Data', 'Regenerate Embeddings']) {
         const toggle = page.getByRole('switch', { name: label });
         if (await toggle.getAttribute('aria-checked') === 'true') await toggle.click();
