@@ -49,6 +49,10 @@ try {
       assert.equal(response.status(), 200);
       const imported = await response.json();
       assert.equal(imported.success, true);
+      assert.equal(imported.summary.terms, 1);
+      for (const entity of ['databases', 'schemas', 'tables', 'terms']) {
+        assert.equal(imported.summary.created[entity] + imported.summary.skipped[entity], 1);
+      }
       console.log('Import summary:', JSON.stringify(imported.summary));
       await page.getByText('Import Summary', { exact: true }).waitFor();
     }
@@ -60,10 +64,10 @@ try {
       // Only the authenticated synthetic terms page is captured, never the login form.
       assert.equal(new URL(page.url()).pathname, '/terms');
       await page.screenshot({ path: `/evidence/${mode}-failure.png`, fullPage: true });
-      console.log('[DEBUG-p1-terms]', await page.locator('body').innerText());
+      console.log('Synthetic terms page:', await page.locator('body').innerText());
       const response = await context.request.get(`${origin}/api/terms`);
       const body = await response.json();
-      console.log('[DEBUG-p1-terms]', response.status(), JSON.stringify(body));
+      console.log('Synthetic terms response:', response.status(), JSON.stringify(body));
       throw error;
     }
     assert.equal(await card.count(), 1);

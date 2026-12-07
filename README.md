@@ -35,6 +35,8 @@ curl --noproxy '*' --fail http://127.0.0.1:18101/api/health
 1. 以本機管理員登入，開啟 **Settings → Import / Export**，或 `/settings/import-export`。
 2. 選 `.devflow/fixtures/model.yaml`。這份資料只有合成識別碼
    `AO-P1-SYNTH-001` 及描述 `Synthetic persistence sample, no personal or production data.`。
+   另含一組合成目錄／schema／table 中繼資料及 term 的代表關聯，因上游只列出有代表資料表的 term。
+   這些是匯入的中繼資料，不會建立外部資料庫連線。
 3. 關閉 **Replace Existing Data** 與 **Regenerate Embeddings**，按 **Import** 並確認。
 4. 看見 **Import Summary** 後，到 `/terms` 查看該識別碼及描述。
 5. 依下列命令重啟，再開啟全新無痕視窗登入，確認 `/terms` 的相同識別碼與內容仍存在。
