@@ -1,0 +1,9 @@
+# Entirely synthetic. The portable identifier is also visible in the term name.
+data_layer:
+  databases: []
+semantic_layer:
+  terms:
+    - id: AO-P1-SYNTH-001
+      name: AO-P1-SYNTH-001
+      description: Synthetic persistence sample, no personal or production data.
+      represents: []

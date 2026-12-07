@@ -19,7 +19,7 @@ class InstallationContract(unittest.TestCase):
         overlay = (ROOT / "deploy/compose.local.yml").read_text()
         self.assertIn(f"#{UPSTREAM}:docker-compose.yml", compose)
         self.assertIn("127.0.0.1:${DEVFLOW_PORT:-18101}:3000", overlay)
-        self.assertEqual(overlay.count("ports: !reset []"), 3)
+        self.assertEqual(overlay.count("ports: !reset []"), 4)
         self.assertEqual(overlay.count("container_name: !reset null"), 7)
         self.assertIn("profiles: [disabled]", overlay)
         self.assertNotIn("external: true", overlay)

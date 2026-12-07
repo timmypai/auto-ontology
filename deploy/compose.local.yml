@@ -1,0 +1,89 @@
+# Modified for a dedicated local installation. Upstream application unchanged.
+x-backend-env: &backend-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ao_local
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?generated private environment required}
+  POSTGRES_DATABASE: ao_local
+  CONNECTION_STRINGS: ""
+  DEFAULT_MODELS_API_KEY: ""
+  NVIDIA_API_KEY: ""
+  REASONING_API_KEY: ""
+  NON_REASONING_API_KEY: ""
+  EMBED_API_KEY: ""
+  RERANK_API_KEY: ""
+  INGESTION_SERVICE_URL: http://ingestion-service:3002
+
+x-frontend-env: &frontend-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ao_local
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?generated private environment required}
+  POSTGRES_DATABASE: ao_local
+  PYTHON_API_URL: http://auto-ontology:3001
+  APP_URL: http://127.0.0.1:${DEVFLOW_PORT:-18101}
+  AUTH_SECRET: ${AUTH_SECRET:?generated private environment required}
+  AUTO_ONTOLOGY_ADMIN_EMAIL: ${AUTO_ONTOLOGY_ADMIN_EMAIL:?local admin required}
+  AUTO_ONTOLOGY_ADMIN_PASSWORD: ${AUTO_ONTOLOGY_ADMIN_PASSWORD:?generated private environment required}
+
+services:
+  postgres:
+    image: docker.io/pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    container_name: !reset null
+    ports: !reset []
+    environment: !override
+      POSTGRES_USER: ao_local
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?generated private environment required}
+      POSTGRES_DB: ao_local
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U ao_local -d ao_local"]
+  pgadmin:
+    profiles: [disabled]
+    container_name: !reset null
+    ports: !reset []
+  auto-ontology:
+    image: &backend-image nvcr.io/nvidia/auto-ontology:1.3.0@sha256:20e1a20758b99aa51901aefb64e48191368d3d263ec067e5021c8ba5ff907c65
+    build: !reset null
+    container_name: !reset null
+    ports: !reset []
+    env_file: !reset []
+    environment: !override
+      <<: *backend-env
+  ingestion-service:
+    image: *backend-image
+    build: !reset null
+    container_name: !reset null
+    ports: !reset []
+    env_file: !reset []
+    environment: !override
+      <<: *backend-env
+  auto-ontology-migrate:
+    image: *backend-image
+    build: !reset null
+    container_name: !reset null
+    env_file: !reset []
+    environment: !override
+      <<: *backend-env
+  frontend-migrate:
+    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.3.0}
+    build: !override
+      context: ${AO_ROOT:?use the documented startup command}
+      dockerfile: Dockerfile
+      args:
+        DEVFLOW_SOURCE_SHA: ${DEVFLOW_SOURCE_SHA:-unversioned}
+    container_name: !reset null
+    env_file: !reset []
+    environment: !override
+      <<: *frontend-env
+  auto-ontology-frontend:
+    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.3.0}
+    build: !override
+      context: ${AO_ROOT:?use the documented startup command}
+      dockerfile: Dockerfile
+      args:
+        DEVFLOW_SOURCE_SHA: ${DEVFLOW_SOURCE_SHA:-unversioned}
+    container_name: !reset null
+    ports: !override ["127.0.0.1:${DEVFLOW_PORT:-18101}:3000"]
+    env_file: !reset []
+    environment: !override
+      <<: *frontend-env

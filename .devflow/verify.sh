@@ -47,7 +47,15 @@ done
 export DEVFLOW_ONLY="${only[*]}"
 problems=()
 work=$(mktemp -d)
-trap 'rm -rf "$work" 2>/dev/null || true' EXIT
+cleanup() {
+  if [[ ${GITHUB_ACTIONS:-} == true && ${AO_PROJECT:-} == ci-auto-ontology* && -s ${AO_ENV_FILE:-} ]]; then
+    ao_compose down --volumes >/dev/null 2>&1 || true
+    docker rm -fv "${AO_PROJECT}-control" >/dev/null 2>&1 || true
+    rm -f "$AO_ENV_FILE" deploy/.env
+  fi
+  rm -rf "$work" 2>/dev/null || true
+}
+trap cleanup EXIT
 
 # --- health（前置條件）---
 health=none
@@ -148,6 +156,185 @@ scenario() {
 #   ac3_s1_then()  { [[ $(head -1 "$W/out.csv") == id,amount ]]; }
 #   scenario t_ab12/AC-3.S1 "匯出 CSV" ac3_s1 --given "資料庫有 2 筆訂單" --when "執行 export --csv" --then "第一列是 id,amount"
 # --given / --when / --then 的文字要與 EPIC 的 Given / When / Then 完全相同。
+
+# P1: actual product scenarios, orchestrated here so the browser has no daemon access.
+# The UI driver is deliberately the architecture's .mjs seam, not an API substitute.
+ao_compose() {
+  env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:-unix:///var/run/docker.sock}" \
+    AO_ROOT="$PWD" DEVFLOW_IMAGE="$DEVFLOW_IMAGE" DEVFLOW_SOURCE_SHA="$(git rev-parse HEAD)" \
+    POSTGRES_USER=ao_local POSTGRES_DATABASE=ao_local POSTGRES_PORT=5432 \
+    PGADMIN_EMAIL=disabled@example.invalid PGADMIN_PASSWORD=disabled \
+    docker compose --env-file "$AO_ENV_FILE" -p "$AO_PROJECT" -f deploy/compose.yml "$@"
+}
+ao_guard() {
+  [[ ${GITHUB_ACTIONS:-} == true && ${AO_PROJECT:-} == ci-auto-ontology* ]]
+  [[ -s ${AO_ENV_FILE:-} && $(stat -c %a "$AO_ENV_FILE") == 600 ]]
+  [[ $DEVFLOW_BASE_URL =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
+}
+ao_sql() { ao_compose exec -T postgres psql -U ao_local -d ao_local -At -v ON_ERROR_STOP=1 -c "$1"; }
+ao_browser() {
+  local mode=$1 target=$2
+  mkdir -p "$target"
+  # Only generated, disposable test credentials are passed. No auth files or socket mounts.
+  set -a; . "$AO_ENV_FILE"; set +a
+  docker run --rm --network host --ipc=host --user "$(id -u):$(id -g)" \
+    --env HOME=/tmp --env DEVFLOW_BASE_URL --env AUTO_ONTOLOGY_ADMIN_EMAIL --env AUTO_ONTOLOGY_ADMIN_PASSWORD \
+    --mount "type=bind,src=$PWD/.devflow/ui-persistence.mjs,dst=/driver.mjs,readonly" \
+    --mount "type=bind,src=$PWD/.devflow/fixtures,dst=/fixture,readonly" \
+    --mount "type=bind,src=$(realpath "$target"),dst=/evidence" \
+    mcr.microsoft.com/playwright:v1.58.2-noble \
+    bash -euc 'npm install --prefix /tmp/pw --no-audit --no-fund playwright@1.58.2 >/dev/null; node /driver.mjs "$1"' browser "$mode"
+}
+ao_roundtrip() {
+  ao_guard
+  ao_browser import "$W"
+  ao_sql "SELECT id || '|' || imported_id || '|' || name || '|' || description FROM term WHERE imported_id='AO-P1-SYNTH-001';" >"$W/db.before"
+  ao_compose ps -a --format json >"$W/services.jsonl"
+  db=$(ao_compose ps -q postgres)
+  docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db" >"$W/volume.before"
+  bash .devflow/up.sh restart
+  ao_browser read "$W"
+  ao_sql "SELECT id || '|' || imported_id || '|' || name || '|' || description FROM term WHERE imported_id='AO-P1-SYNTH-001';" >"$W/db.after"
+  db=$(ao_compose ps -q postgres)
+  docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db" >"$W/volume.after"
+}
+ao_compare() {
+  python3 - "$W" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+before, after = [json.loads((p / f'{name}.json').read_text()) for name in ('import', 'read')]
+assert before == after, (before, after)
+assert after['identifier'] == 'AO-P1-SYNTH-001'
+assert after['description'] == 'Synthetic persistence sample, no personal or production data.'
+assert after['fresh_context'] is True
+expected = '|'.join([after['live_id'], after['identifier'], after['identifier'], after['description']])
+assert (p / 'db.before').read_text().strip() == expected
+assert (p / 'db.after').read_text().strip() == expected
+assert (p / 'volume.before').read_text() == (p / 'volume.after').read_text()
+assert (p / 'import.png').stat().st_size > 0 and (p / 'read.png').stat().st_size > 0
+print('PASS new browser sessions and dedicated DB retain identical live ID, portable ID, and content')
+PY
+  cp "$W/import.png" "$W/read.png" "$E/shots/"
+  cp "$W/import.json" "$W/read.json" "$W/db.before" "$W/db.after" "$W/volume.after" "$E/logs/"
+}
+ac1_given() {
+  ao_guard
+  [[ -f .devflow/fixtures/model.yaml ]]
+  [[ $(ao_sql "SELECT count(*) FROM term WHERE imported_id='AO-P1-SYNTH-001';") == 0 ]]
+  ao_browser given "$W"
+}
+ac1_when() { ao_roundtrip; }
+ac1_then() { ao_compare; }
+
+ac2_given() {
+  ao_guard
+  git diff --exit-code --quiet
+  [[ -z $(git ls-files --others --exclude-standard) ]]
+  [[ $(ao_compose ps -q postgres | wc -l) == 1 ]]
+}
+ac2_when() {
+  # Same startup entry as README, with the CI-only project/env/port instead of the local installation.
+  bash .devflow/up.sh
+  curl --noproxy '*' --fail --max-time 10 -sS -o "$W/health.json" -w '%{http_code}' \
+    "$DEVFLOW_BASE_URL/api/health" >"$W/status"
+  address=$(hostname -I | awk '{print $1}')
+  [[ -n $address && $address != 127.* ]]
+  printf '%s\n' "$address" >"$W/nonloopback"
+  if curl --noproxy '*' --max-time 5 -sS -o /dev/null "http://$address:${DEVFLOW_BASE_URL##*:}/api/health"; then
+    echo 'non-loopback connection unexpectedly succeeded' >&2; return 1
+  fi
+  : >"$W/ports.jsonl"
+  for cid in $(ao_compose ps -q); do
+    docker inspect --format '{"service":{{json (index .Config.Labels "com.docker.compose.service")}},"ports":{{json .NetworkSettings.Ports}}}' "$cid" >>"$W/ports.jsonl"
+  done
+  for service in auto-ontology-migrate frontend-migrate; do
+    cid=$(ao_compose ps -a -q "$service")
+    [[ $(docker inspect --format '{{.State.ExitCode}}' "$cid") == 0 ]]
+  done
+  ao_compose exec -T auto-ontology python -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:3001/api/health').status == 200"
+  ao_compose exec -T ingestion-service python -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:3002/health').status == 200"
+}
+ac2_then() {
+  [[ $(cat "$W/status") == 200 ]]
+  python3 - "$W/ports.jsonl" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+published = [(row['service'], port, binding) for row in rows for port, bindings in row['ports'].items() for binding in (bindings or [])]
+assert len(published) == 1, published
+service, port, binding = published[0]
+assert (service, port, binding['HostIp']) == ('auto-ontology-frontend', '3000/tcp', '127.0.0.1'), published
+assert any(row['service'] == 'postgres' for row in rows)
+assert not any(row['service'] == 'pgadmin' for row in rows)
+print('PASS only frontend loopback port published; no DB/backend/ingestion host ports; both migrations exited 0')
+print(json.dumps(published))
+PY
+  cp "$W/ports.jsonl" "$W/health.json" "$W/nonloopback" "$E/logs/"
+}
+
+ac3_given() {
+  ao_guard
+  control=${AO_PROJECT}-control
+  set -a; . "$AO_ENV_FILE"; set +a
+  docker run -d --name "$control" --network none \
+    -e POSTGRES_USER=control -e POSTGRES_DB=control -e POSTGRES_PASSWORD \
+    docker.io/pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd >/dev/null
+  for ((i=1; i<=60; i++)); do
+    if docker exec "$control" pg_isready -U control -d control; then break; fi
+    sleep 1
+  done
+  docker exec "$control" psql -U control -d control -v ON_ERROR_STOP=1 -c \
+    "CREATE TABLE sentinel (id text PRIMARY KEY, content text NOT NULL); INSERT INTO sentinel VALUES ('control-001','synthetic unchanged sentinel');" >/dev/null
+  docker exec "$control" psql -U control -d control -At -c 'TABLE sentinel;' >"$W/control.before"
+  [[ $(cat "$W/control.before") == 'control-001|synthetic unchanged sentinel' ]]
+}
+ac3_when() {
+  ao_roundtrip
+  docker exec "${AO_PROJECT}-control" psql -U control -d control -At -c 'TABLE sentinel;' >"$W/control.after"
+  volume=$(cat "$W/volume.after")
+  [[ $volume == "${AO_PROJECT}_postgres_data" ]]
+  [[ $(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$volume") == "$AO_PROJECT" ]]
+  # Exercise Docker's actual build-context filter with disposable canary credentials.
+  [[ ! -e deploy/.env ]]
+  cp "$AO_ENV_FILE" deploy/.env
+  docker build --no-cache --output "type=local,dest=$W/context" -f - . <<'DOCKERFILE'
+FROM scratch
+COPY . /context/
+DOCKERFILE
+  rm deploy/.env
+  python3 - "$AO_ENV_FILE" "$W/context/context" <<'PY'
+import pathlib, re, subprocess, sys
+secrets = [line.split('=', 1)[1].encode() for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.startswith(('POSTGRES_PASSWORD=', 'AUTO_ONTOLOGY_ADMIN_PASSWORD=', 'AUTH_SECRET='))]
+context = pathlib.Path(sys.argv[2])
+assert sorted(str(p.relative_to(context)) for p in context.rglob('*') if p.is_file()) == ['.dockerignore', 'Dockerfile']
+tracked = [pathlib.Path(name) for name in subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0') if name]
+patterns = [rb'-----BEGIN [A-Z ]*PRIVATE KEY-----', rb'(?:sk-proj-|nvapi-)[A-Za-z0-9_-]{32,}']
+for path in tracked + [p for p in context.rglob('*') if p.is_file()]:
+    data = path.read_bytes()
+    assert all(secret not in data for secret in secrets), f'generated secret in {path}'
+    assert not any(re.search(pattern, data) for pattern in patterns), f'key material in {path}'
+print(f'PASS {len(tracked)} tracked files and real filtered build context; no generated credentials/key material')
+PY
+}
+ac3_then() {
+  ao_compare
+  cmp "$W/control.before" "$W/control.after"
+  [[ $(cat "$W/volume.after") == "${AO_PROJECT}_postgres_data" ]]
+  cp "$W/control.before" "$W/control.after" "$E/logs/"
+  echo 'PASS dedicated physical volume and DB; independent control DB sentinel unchanged'
+}
+
+scenario t_e386dd29/AC-1.S1 "本機匯入與重啟持久化" ac1 \
+  --given "新隔離資料庫、臨時本機測試帳號與含固定合成識別碼的合成資料。" \
+  --when "實際以瀏覽器登入網頁匯入合成資料（不啟用向量功能），顯示成功後依說明重啟服務並以新會話重新登入。" \
+  --then "重啟前後網頁畫面皆能看到相同合成識別碼與內容。"
+scenario t_e386dd29/AC-2.S1 "僅本機監聽與健康檢查" ac2 \
+  --given "乾淨 checkout 與獨立 Compose 專案。" \
+  --when "依 README 啟動服務，實測 loopback 與非 loopback 位址連線並讀回對外監聽埠設定。" \
+  --then "本機健康檢查回傳 HTTP 200、非 loopback 位址連線失敗，且僅前端綁定本機，沒有公開的資料庫連接埠。"
+scenario t_e386dd29/AC-3.S1 "專用資料庫與無秘密檢查" ac3 \
+  --given "已記錄獨立對照資料庫的哨兵記錄，且僅使用臨時測試憑證（不需 OpenAI 金鑰）。" \
+  --when "執行匯入與重啟，檢查本次安裝專用資料庫／持久卷、獨立對照資料庫及待公開追蹤檔與建置內容。" \
+  --then "專用資料庫與持久卷可讀回同一筆合成資料、獨立對照資料庫哨兵記錄不變，且追蹤與建置內容只含空白或合成設定範例，無任何實際金鑰、密碼或真實敏感資料。"
 
 # devflow: end of scenarios（以下勿改）
 
