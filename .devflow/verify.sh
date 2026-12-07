@@ -183,7 +183,13 @@ ao_browser() {
     --mount "type=bind,src=$PWD/.devflow/fixtures,dst=/fixture,readonly" \
     --mount "type=bind,src=$(realpath "$target"),dst=/evidence" \
     mcr.microsoft.com/playwright:v1.58.2-noble \
-    bash -euc 'npm install --prefix /tmp/pw --no-audit --no-fund playwright@1.58.2 >/dev/null; node /driver.mjs "$1"' browser "$mode"
+    bash -euc 'npm install --prefix /tmp/pw --no-audit --no-fund playwright@1.58.2 >/dev/null; node /driver.mjs "$1"' browser "$mode" || {
+      mkdir -p "$E/shots/$(basename "$W")"
+      for shot in "$target"/*-failure.png; do
+        [[ ! -f $shot ]] || cp "$shot" "$E/shots/$(basename "$W")/"
+      done
+      return 1
+    }
 }
 ao_roundtrip() {
   ao_guard
