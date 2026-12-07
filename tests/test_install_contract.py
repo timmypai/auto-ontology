@@ -86,7 +86,7 @@ elif 'inspect' in args:
         result, calls = self.run_startup()
         self.assertEqual(result.returncode, 1)
         self.assertIn("frontend | database connection refused", result.stderr)
-        self.assertIn("backend | Authorization: Bearer <REDACTED>", result.stderr)
+        self.assertIn("backend | Authorization: <REDACTED>", result.stderr)
         self.assertIn("postgresql://<REDACTED>@postgres/db", result.stderr)
         self.assertIn("::error::devflow: auto-ontology-frontend failed its health check at "
                       "http://127.0.0.1:18101/api/health", result.stderr)
@@ -94,6 +94,56 @@ elif 'inspect' in args:
             self.assertNotIn(secret, result.stdout + result.stderr)
         self.assertNotIn("DEVFLOW_BASE_URL=", result.stdout)
         self.assertTrue(any(call[-3:] == ["logs", "--tail", "80"] for call in calls))
+        print("Health timeout stderr (redacted):\n" + result.stderr)
+
+    def test_health_timeout_withholds_partial_logs_when_collection_fails(self):
+        result, calls = self.run_startup(logs_exit=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("service log collection failed", result.stderr)
+        self.assertIn("::error::devflow: auto-ontology-frontend failed its health check at "
+                      "http://127.0.0.1:18101/api/health", result.stderr)
+        self.assertNotIn("frontend |", result.stdout + result.stderr)
+        self.assertNotIn("synthetic-db-password", result.stdout + result.stderr)
+        self.assertNotIn("synthetic-bearer-token", result.stdout + result.stderr)
+        self.assertTrue(any("logs" in call for call in calls))
+
+    def test_health_timeout_withholds_output_when_redaction_fails(self):
+        result, _ = self.run_startup(redact_fails=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::devflow: health check failed", result.stderr)
+        self.assertIn("diagnostics withheld because redaction failed", result.stderr)
+        self.assertNotIn("frontend |", result.stdout + result.stderr)
+        for secret in ["synthetic-db-password", "synthetic-admin-password", "synthetic-bearer-token"]:
+            self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertNotIn("DEVFLOW_BASE_URL=", result.stdout)
+
+    def test_healthy_startup_publishes_url_without_collecting_logs(self):
+        result, calls = self.run_startup(status="200")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("DEVFLOW_BASE_URL=http://127.0.0.1:18101\n", result.stdout)
+        self.assertIn("Ready: http://127.0.0.1:18101", result.stderr)
+        self.assertNotIn("::error::", result.stderr)
+        self.assertFalse(any("logs" in call for call in calls))
+        print("Healthy startup stderr:\n" + result.stderr)
+
+    def test_startup_still_rejects_non_200_health(self):
+        for status in ["204", "302"]:
+            with self.subTest(status=status):
+                result, _ = self.run_startup(status=status)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("failed its health check", result.stderr)
+                self.assertNotIn("DEVFLOW_BASE_URL=", result.stdout)
+
+    def test_startup_still_rejects_image_revision_and_binding_mismatches(self):
+        for options, error in [({"image": "other-image"}, "service image/revision mismatch"),
+                               ({"revision": "other-revision"}, "service image/revision mismatch"),
+                               ({"binding": "0.0.0.0:18101"}, "expected loopback binding")]:
+            with self.subTest(options=options):
+                result, calls = self.run_startup(status="200", **options)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(error, result.stderr)
+                self.assertNotIn("DEVFLOW_BASE_URL=", result.stdout)
+                self.assertFalse(any("logs" in call for call in calls))
 
     def test_compose_pins_release_and_keeps_database_private(self):
         compose = (ROOT / "deploy/compose.yml").read_text()
