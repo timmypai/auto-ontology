@@ -82,5 +82,18 @@ for ((i=1; i<=90; i++)); do
   fi
   sleep 2
 done
-echo 'isolated frontend/DB health did not become ready' >&2
+# Never stream raw service logs. Publish diagnostics only after redaction succeeds.
+umask 077
+diagnostic_dir=$(mktemp -d)
+trap 'rm -f -- "$diagnostic_dir/health.log"; rmdir -- "$diagnostic_dir"' EXIT
+diagnostic_log=$diagnostic_dir/health.log
+if ! compose logs --tail 80 >"$diagnostic_log" 2>&1; then
+  echo 'devflow: service log collection failed; partial logs withheld' >"$diagnostic_log"
+fi
+echo "::error::devflow: ${DEVFLOW_SERVICE} failed its health check at $url$DEVFLOW_HEALTH_PATH" >>"$diagnostic_log"
+if python3 .devflow/redact.py "$env_file" "$diagnostic_log" >/dev/null 2>&1; then
+  cat "$diagnostic_log" >&2
+else
+  echo '::error::devflow: health check failed; diagnostics withheld because redaction failed' >&2
+fi
 exit 1

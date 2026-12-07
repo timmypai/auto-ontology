@@ -3,9 +3,13 @@
 import argparse
 import ast
 import fnmatch
+import json
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -14,6 +18,83 @@ UPSTREAM = "25318762ed36b717b4d87a6826e09ea42fccef3f"
 
 
 class InstallationContract(unittest.TestCase):
+    def run_startup(self, *, status="503", logs_exit=0, redact_fails=False,
+                    image="synthetic-image", revision="synthetic-revision",
+                    binding="127.0.0.1:18101"):
+        """Exercise the real CLI with external process doubles, never a host daemon."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / ".devflow").mkdir()
+            (root / "bin").mkdir()
+            (root / "private").mkdir()
+            for name in ["up.sh", "config.env", "redact.py"]:
+                shutil.copyfile(ROOT / ".devflow" / name, root / ".devflow" / name)
+            env_file = root / "synthetic.env"
+            env_file.write_text("POSTGRES_PASSWORD=synthetic-db-password\n"
+                                "AUTO_ONTOLOGY_ADMIN_PASSWORD=synthetic-admin-password\n"
+                                "AUTH_SECRET=synthetic-auth-secret\nDEVFLOW_PORT=18101\n")
+            calls = root / "calls.jsonl"
+            docker = f"""#!{sys.executable}
+import json, pathlib, sys
+args = sys.argv[1:]
+with pathlib.Path({str(calls)!r}).open('a') as output:
+    output.write(json.dumps(args) + '\\n')
+if 'logs' in args:
+    print('frontend | database connection refused; literal synthetic-db-password')
+    print('backend | Authorization: Bearer synthetic-bearer-token', file=sys.stderr)
+    print('backend | postgresql://user:synthetic-url-password@postgres/db')
+    sys.exit({logs_exit})
+elif 'port' in args:
+    print({binding!r})
+elif 'ps' in args:
+    print('synthetic-container')
+elif 'inspect' in args:
+    if 'org.opencontainers.image.revision' in ' '.join(args):
+        print({revision!r})
+    elif args[0] == 'image':
+        print('synthetic-image')
+    else:
+        print({image!r})
+"""
+            commands = {
+                "docker": docker,
+                "git": "#!/bin/sh\necho synthetic-revision\n",
+                "curl": f"#!/bin/sh\nprintf '%s' '{status}'\n",
+                "sleep": "#!/bin/sh\nexit 0\n",
+                "python3": ("#!/bin/sh\n" +
+                            ("if [ \"$1\" = .devflow/redact.py ]; then\n"
+                             "  echo synthetic-db-password\n"
+                             "  echo synthetic-admin-password >&2\n  exit 1\nfi\n"
+                             if redact_fails else "") +
+                            f'exec "{sys.executable}" "$@"\n'),
+            }
+            for name, content in commands.items():
+                path = root / "bin" / name
+                path.write_text(content)
+                path.chmod(0o700)
+            result = subprocess.run(["bash", str(root / ".devflow/up.sh")],
+                                    env={"PATH": f"{root / 'bin'}:{os.defpath}",
+                                         "HOME": str(root), "TMPDIR": str(root / "private"),
+                                         "GITHUB_ACTIONS": "true", "AO_ENV_FILE": str(env_file),
+                                         "DEVFLOW_UP_PORT": "18101"},
+                                    capture_output=True, text=True, timeout=20)
+            invoked = [json.loads(line) for line in calls.read_text().splitlines()]
+            self.assertEqual(list((root / "private").iterdir()), [], "private logs must be removed")
+            return result, invoked
+
+    def test_health_timeout_reports_redacted_service_logs_and_url(self):
+        result, calls = self.run_startup()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("frontend | database connection refused", result.stderr)
+        self.assertIn("backend | Authorization: Bearer <REDACTED>", result.stderr)
+        self.assertIn("postgresql://<REDACTED>@postgres/db", result.stderr)
+        self.assertIn("::error::devflow: auto-ontology-frontend failed its health check at "
+                      "http://127.0.0.1:18101/api/health", result.stderr)
+        for secret in ["synthetic-db-password", "synthetic-bearer-token", "synthetic-url-password"]:
+            self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertNotIn("DEVFLOW_BASE_URL=", result.stdout)
+        self.assertTrue(any(call[-3:] == ["logs", "--tail", "80"] for call in calls))
+
     def test_compose_pins_release_and_keeps_database_private(self):
         compose = (ROOT / "deploy/compose.yml").read_text()
         overlay = (ROOT / "deploy/compose.local.yml").read_text()
