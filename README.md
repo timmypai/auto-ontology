@@ -70,3 +70,11 @@ AO_LOCAL_INSTALL=1 bash .devflow/up.sh down
 上游著作權屬 NVIDIA CORPORATION & AFFILIATES，採 Apache-2.0；
 官方映像的 `/licenses/` 許可與第三方歸屬通知保持原樣。
 本 repo 修改範圍為 Compose 本機隔離覆寫、前端映像 revision 標記及驗收入口，沒有修改上游應用程式。
+
+## 原生 `ao-ci`
+
+在可執行的私有 `TMPDIR` 下跑 `python3 -B scripts/offline.py`。這個入口使用 unittest discovery；必要套件缺失、空白、跳過或失敗均回傳非零。兩個原始測試模組仍需 `.devflow/`。其中 `test_failure_survives_workflow_recapture` 用合成程序替身執行原始 verify/capture，並在清理後再次 capture；這不是瀏覽器驗收。
+
+在新的 GitHub-hosted Linux runner 上，`.github/workflows/ao-ci.yml` 另跑 `python3 -B scripts/ao_ci.py`。它由 `AO_HEAD`、run ID 與 attempt 識別本次驗收，在暫存 checkout 執行 Compose 與 Chromium，不依賴 `.devflow/` 或 Hermes。需要 Docker Compose、Node/npm 及連線下載固定的上游來源、映像和 Playwright。不要在既有安裝執行。
+
+只有 push 到 `refs/heads/ao-c1-v2-a3-negative` 會在匯入後觸發 `AO_EXPECT_EMPTY_AFTER_IMPORT`，保留退出碼 47。同一 push 的獨立 `a2-negative` job 在臨時專案執行原版 `up.sh` 和 `verify.sh`，在 AC-3 Given 通過後更動對照資料庫的合成記錄，使 Then 失敗。它保留原退出碼並核對清理後再次執行 `capture.sh` 的報告逐檔不變。兩個 job 都應失敗並各上傳一份已核對的 `report.json`。報告只含識別資料、階段、服務狀態及有時間戳記的固定診斷詞，不上傳原始日誌、截圖或環境檔。其餘 push 與 PR 會重啟服務並以新瀏覽器會話讀回。離線測試無法取代 hosted 驗證。
