@@ -22,6 +22,32 @@ export DEVFLOW_EVIDENCE="${DEVFLOW_EVIDENCE:-.devflow/evidence}"
 E="$DEVFLOW_EVIDENCE"
 export DEVFLOW_EVENTS="$E/scenario-events.jsonl"
 kind=${DEVFLOW_KIND:-local}
+ao_compose() {
+  env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:-unix:///var/run/docker.sock}" \
+    AO_ROOT="$PWD" DEVFLOW_IMAGE="$DEVFLOW_IMAGE" DEVFLOW_SOURCE_SHA="$(git rev-parse HEAD)" \
+    POSTGRES_USER=ao_local POSTGRES_DATABASE=ao_local POSTGRES_PORT=5432 \
+    PGADMIN_EMAIL=disabled@example.invalid PGADMIN_PASSWORD=disabled \
+    docker compose --env-file "$AO_ENV_FILE" -p "$AO_PROJECT" -f deploy/compose.yml "$@"
+}
+work=$(mktemp -d)
+cleanup() {
+  local status=$?
+  if [[ ${GITHUB_ACTIONS:-} == true && ${AO_PROJECT:-} == ci-auto-ontology* && -s ${AO_ENV_FILE:-} ]]; then
+    if (( status != 0 )) && [[ $kind =~ ^(pr|integration|push)$ ]]; then
+      AO_VERIFY_EXIT=$status bash .devflow/capture.sh "$AO_PROJECT" ci || true
+    fi
+    ao_compose down --volumes >/dev/null 2>&1 || true
+    docker rm -fv "${AO_PROJECT}-control" >/dev/null 2>&1 || true
+    rm -f -- "$AO_ENV_FILE"
+    if [[ -f $work/copied-env ]]; then rm -f deploy/.env; fi
+  fi
+  rm -rf "$work" 2>/dev/null || true
+  return "$status"
+}
+trap cleanup EXIT
+if [[ ${GITHUB_ACTIONS:-} == true && $kind =~ ^(pr|integration|push)$ ]]; then
+  rm -rf -- "${DEVFLOW_DIAGNOSTICS:-.devflow/diagnostics}/ci"
+fi
 # 清除上次的報告與逐情境檔案；即使在啟動前拒絕本次驗收，也不能上傳舊證據。
 rm -f "$DEVFLOW_EVENTS" "$E/playwright-report.json" "$E/acceptance.json" "$E/acceptance-matrix.md"
 rm -rf "$E/logs" "$E/shots" "$E/sources" "$E/playwright"
@@ -46,27 +72,29 @@ for x in "${only[@]}"; do
 done
 export DEVFLOW_ONLY="${only[*]}"
 problems=()
-work=$(mktemp -d)
-cleanup() {
-  if [[ ${GITHUB_ACTIONS:-} == true && ${AO_PROJECT:-} == ci-auto-ontology* && -s ${AO_ENV_FILE:-} ]]; then
-    ao_compose down --volumes >/dev/null 2>&1 || true
-    docker rm -fv "${AO_PROJECT}-control" >/dev/null 2>&1 || true
-    rm -f "$AO_ENV_FILE" deploy/.env
-  fi
-  rm -rf "$work" 2>/dev/null || true
-}
-trap cleanup EXIT
 
 # --- health（前置條件）---
 health=none
 if [[ -n ${DEVFLOW_SERVICE:-} ]]; then
   : "${DEVFLOW_HEALTH_PATH:?declare the service health endpoint in config.env}"
   hurl="${DEVFLOW_BASE_URL:-}${DEVFLOW_HEALTH_PATH}"
-  if [[ -n ${DEVFLOW_BASE_URL:-} ]] && { echo "\$ curl -fsS -i $hurl"; curl -fsS -i --max-time 10 "$hurl"; } >"$E/logs/health.txt" 2>&1; then
+  health_log="$E/logs/health.txt"
+  if [[ ${GITHUB_ACTIONS:-} == true && $kind =~ ^(pr|integration|push)$ ]]; then
+    health_log="$work/health.txt"
+  fi
+  if [[ -n ${DEVFLOW_BASE_URL:-} ]] && { echo "\$ curl -fsS -i $hurl"; curl -fsS -i --max-time 10 "$hurl"; } >"$health_log" 2>&1; then
     health=passed; echo "PASS health"
   else
     health=failed; echo "FAIL health（隔離服務未啟動或無法存取，情境不跑）"
-    if [[ -f $E/logs/health.txt ]]; then cat "$E/logs/health.txt"; fi
+  fi
+  if [[ $health_log != "$E/logs/health.txt" && -f $health_log &&
+        ${AO_PROJECT:-} == ci-auto-ontology* && -s ${AO_ENV_FILE:-} ]]; then
+    if python3 .devflow/redact.py "$AO_ENV_FILE" "$health_log" >/dev/null 2>&1; then
+      mv -- "$health_log" "$E/logs/health.txt"
+    fi
+  fi
+  if [[ $health == failed && -f $E/logs/health.txt ]]; then
+    cat "$E/logs/health.txt"
   fi
 fi
 
@@ -159,13 +187,6 @@ scenario() {
 
 # P1: actual product scenarios, orchestrated here so the browser has no daemon access.
 # The UI driver is deliberately the architecture's .mjs seam, not an API substitute.
-ao_compose() {
-  env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:-unix:///var/run/docker.sock}" \
-    AO_ROOT="$PWD" DEVFLOW_IMAGE="$DEVFLOW_IMAGE" DEVFLOW_SOURCE_SHA="$(git rev-parse HEAD)" \
-    POSTGRES_USER=ao_local POSTGRES_DATABASE=ao_local POSTGRES_PORT=5432 \
-    PGADMIN_EMAIL=disabled@example.invalid PGADMIN_PASSWORD=disabled \
-    docker compose --env-file "$AO_ENV_FILE" -p "$AO_PROJECT" -f deploy/compose.yml "$@"
-}
 ao_guard() {
   [[ ${GITHUB_ACTIONS:-} == true && ${AO_PROJECT:-} == ci-auto-ontology* ]]
   [[ -s ${AO_ENV_FILE:-} && $(stat -c %a "$AO_ENV_FILE") == 600 ]]
@@ -302,12 +323,13 @@ ac3_when() {
   [[ $(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$volume") == "$AO_PROJECT" ]]
   # Exercise Docker's actual build-context filter with disposable canary credentials.
   [[ ! -e deploy/.env ]]
+  : >"$work/copied-env"
   cp "$AO_ENV_FILE" deploy/.env
   docker build --no-cache --output "type=local,dest=$W/context" -f - . <<'DOCKERFILE'
 FROM scratch
 COPY . /context/
 DOCKERFILE
-  rm deploy/.env
+  rm deploy/.env "$work/copied-env"
   python3 - "$AO_ENV_FILE" "$W/context/context" <<'PY'
 import pathlib, re, subprocess, sys
 secrets = [line.split('=', 1)[1].encode() for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.startswith(('POSTGRES_PASSWORD=', 'AUTO_ONTOLOGY_ADMIN_PASSWORD=', 'AUTH_SECRET='))]
