@@ -21,7 +21,7 @@ x-frontend-env: &frontend-env
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?generated private environment required}
   POSTGRES_DATABASE: ao_local
   PYTHON_API_URL: http://auto-ontology:3001
-  APP_URL: http://127.0.0.1:${DEVFLOW_PORT:-18101}
+  APP_URL: http://127.0.0.1:${AO_PORT:-18101}
   AUTH_SECRET: ${AUTH_SECRET:?generated private environment required}
   AUTO_ONTOLOGY_ADMIN_EMAIL: ${AUTO_ONTOLOGY_ADMIN_EMAIL:?local admin required}
   AUTO_ONTOLOGY_ADMIN_PASSWORD: ${AUTO_ONTOLOGY_ADMIN_PASSWORD:?generated private environment required}
@@ -36,7 +36,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?generated private environment required}
       POSTGRES_DB: ao_local
     healthcheck:
-      test: [CMD-SHELL, "pg_isready -U ao_local -d ao_local"]
+      test: [CMD-SHELL, "PGPASSWORD=$$POSTGRES_PASSWORD psql -h 127.0.0.1 -U ao_local -d ao_local -Atc 'SELECT 1'"]
   pgadmin:
     profiles: [disabled]
     container_name: !reset null
@@ -65,25 +65,25 @@ services:
     environment: !override
       <<: *backend-env
   frontend-migrate:
-    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.3.0}
+    image: ${AO_IMAGE:-auto-ontology-local:1.3.0}
     build: !override
       context: ${AO_ROOT:?use the documented startup command}
       dockerfile: Dockerfile
       args:
-        DEVFLOW_SOURCE_SHA: ${DEVFLOW_SOURCE_SHA:-unversioned}
+        AO_SOURCE_SHA: ${AO_SOURCE_SHA:-unversioned}
     container_name: !reset null
     env_file: !reset []
     environment: !override
       <<: *frontend-env
   auto-ontology-frontend:
-    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.3.0}
+    image: ${AO_IMAGE:-auto-ontology-local:1.3.0}
     build: !override
       context: ${AO_ROOT:?use the documented startup command}
       dockerfile: Dockerfile
       args:
-        DEVFLOW_SOURCE_SHA: ${DEVFLOW_SOURCE_SHA:-unversioned}
+        AO_SOURCE_SHA: ${AO_SOURCE_SHA:-unversioned}
     container_name: !reset null
-    ports: !override ["127.0.0.1:${DEVFLOW_PORT:-18101}:3000"]
+    ports: !override ["127.0.0.1:${AO_PORT:-18101}:3000"]
     env_file: !reset []
     environment: !override
       <<: *frontend-env

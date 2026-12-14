@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   ao-ci:
+    name: ${{ github.event_name == 'pull_request' && 'ao-pr' || github.ref == 'refs/heads/ao-native-v1-negative' && 'ao-negative' || 'ao-push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -13,34 +14,15 @@ jobs:
         with:
           ref: ${{ env.AO_HEAD }}
           persist-credentials: false
-      - name: Offline discovery including A2 compatibility
+      - name: Offline discovery
         run: python3 -B scripts/offline.py
       - name: Isolated product acceptance
+        id: acceptance
         run: python3 -B scripts/ao_ci.py
       - name: Upload checked evidence
-        if: ${{ always() }}
+        if: ${{ always() && steps.acceptance.outputs.checked == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ao-ci-${{ env.AO_HEAD }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ao-checked/report.json
-          if-no-files-found: error
-  a2-negative:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/ao-c1-v2-a3-negative'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      AO_HEAD: ${{ github.sha }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ env.AO_HEAD }}
-          persist-credentials: false
-      - name: Exercise A2 assertion and fallback on disposable services
-        run: python3 -B scripts/a2_negative.py
-      - name: Upload checked A2 recapture proof
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: a2-negative-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/a2-checked/report.json
           if-no-files-found: error

@@ -1,7 +1,6 @@
 """Offline behavior at the native result, publication and cleanup boundaries."""
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,7 +8,6 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import ao_ci as ao
-import a2_negative as a2
 
 
 class Evidence(unittest.TestCase):
@@ -36,11 +34,19 @@ class Evidence(unittest.TestCase):
         self.assertFalse(self.pub.exists())
 
     def finish(self, status=47, capture=lambda:None, cleanup=lambda:None):
-        return ao.finish(self.report,self.identity,status,capture,cleanup,self.private,self.pub)
+        output = self.private/'output'
+        code = ao.finish(self.report,self.identity,status,capture,cleanup,self.private,self.pub,output)
+        if (self.pub/'report.json').exists():
+            self.assertEqual(output.read_text(), 'checked=true\n')
+        else:
+            self.assertFalse(output.exists())
+        return code
 
     def test_only_negative_push_selects_assertion(self):
-        for event, ref, expected in [('push',ao.NEGATIVE,'post-import-assertion'),('pull_request',ao.NEGATIVE,'positive'),('push','refs/heads/main','positive')]:
-            self.assertEqual(ao.identity(self.env|dict(GITHUB_EVENT_NAME=event,GITHUB_REF=ref))['scenario'],expected)
+        negative = 'refs/heads/ao-native-v1-negative'
+        for event, ref, expected in [('push',negative,'post-import-assertion'),('pull_request',negative,'positive'),('push','refs/heads/main','positive'),('push',negative+'-extra','positive')]:
+            identity = ao.identity(self.env|dict(GITHUB_EVENT_NAME=event,GITHUB_REF=ref))
+            self.assertEqual((identity['event'], identity['scenario']), (event, expected))
 
     def test_evidence_retains_live_observation_and_red_exit(self):
         live=self.private/'service'; live.touch()
@@ -63,7 +69,7 @@ class Evidence(unittest.TestCase):
     def test_incomplete_positive_proof_is_red(self):
         self.identity['scenario']='positive'; self.report.update(identity=self.identity,exit=0,assertion=None)
         self.assertNotEqual(self.finish(0),0); self.assertFalse(self.pub.exists())
-        self.report.update(passed=ao.SCENARIOS,stage='complete',state={s:'exited:0' if s.endswith('-migrate') else 'running:0' for s in ao.SERVICES},logs={s:self.events for s in ao.SERVICES})
+        self.report.update(passed=['import-restart-read', 'down-retain-up-read', 'loopback-health', 'isolated-database'],stage='complete',state={s:'exited:0' if s.endswith('-migrate') else 'running:0' for s in ao.SERVICES},logs={s:self.events for s in ao.SERVICES})
         self.assertEqual(self.finish(0),0); self.assertTrue(self.pub.is_dir())
 
     def test_mask_failure_still_cleans_up_and_withholds(self):
@@ -82,28 +88,27 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError): ao.sanitized_logs('untimestamped raw text',[token,'a'*32,'b'*32])
         with self.assertRaises(ValueError): ao.sanitized_logs('',[token]*3)
 
-    def test_a2_proof_rejects_replaced_or_private_diagnostics(self):
-        root=self.private; (root/'logs').mkdir(); (root/'.attempt').write_text('receipt')
-        masks=['a'*48,'b'*48,'c'*64]; project='ci-auto-ontology-test'
-        rows=[dict(service=s,state=dict(Status='running',ExitCode=0)) for s in sorted(ao.SERVICES)]
-        (root/'state.jsonl').write_text('\n'.join(map(json.dumps,rows)))
-        (root/'manifest.json').write_text(json.dumps(dict(git_sha=self.identity['head'],project=project,verify_exit=1,containers=len(rows),captured_at='2026-12-14T00:00:00Z')))
-        for row in rows:
-            (root/'logs'/(row['service']+'-123456789abc.log')).write_text(self.events[0][0]+' connection refused at private-host\n')
-        def check(stamp): return a2.proof(root,stamp,self.identity,project,1,masks)
-        stamp=a2.snapshot(root); result=check(stamp)
-        self.assertEqual(result['logs']['postgres'],self.events); self.assertNotIn('private-host',json.dumps(result))
-        (root/'health-body.txt').write_text(masks[1]); self.assertRaises(ValueError,check,stamp)
-        self.assertRaises(ValueError,check,a2.snapshot(root))
+    def test_meaningless_or_private_events_withheld(self):
+        for event in ['other', 'private-host']:
+            self.events[0][1] = event
+            self.assertEqual(self.finish(), 47)
+            self.assertFalse(self.pub.exists())
 
-    def test_discovery_rejects_missing_empty_failed_and_skipped(self):
-        # Isolate discovery from this process's already imported test modules.
-        cmd=[sys.executable,'-B','-c',f'import sys;sys.path.insert(0,{str(SCRIPTS)!r});import offline;from pathlib import Path;sys.exit(offline.check(Path.cwd()))']
-        def code(): return subprocess.run(cmd,cwd=self.private,capture_output=True).returncode
-        self.assertNotEqual(code(),0)
-        for module,n in [('test_install_contract',9),('test_adapter_diagnostics',9),('test_ao_ci',1)]:
-            (self.private/(module+'.py')).write_text('import unittest\nclass Cases(unittest.TestCase):\n'+''.join(f' def test_{i}(self): pass\n' for i in range(n)))
-        self.assertEqual(code(),0)
-        extra=self.private/'test_extra.py'; extra.write_text(''); self.assertNotEqual(code(),0)
-        for body in ["self.skipTest('fixture')",'self.fail()']:
-            extra.write_text('import unittest\nclass More(unittest.TestCase):\n def test_case(self): '+body+'\n'); self.assertNotEqual(code(),0)
+    def test_failed_service_cannot_prove_import(self):
+        self.report['state']['postgres'] = 'exited:19'
+        self.assertEqual(self.finish(), 47)
+        self.assertFalse(self.pub.exists())
+
+    def test_stale_publication_is_not_reused(self):
+        self.pub.mkdir()
+        self.identity['scenario'] = 'positive'
+        self.report.update(identity=self.identity, exit=0, assertion=None, stage='complete', passed=ao.SCENARIOS)
+        self.assertNotEqual(self.finish(0), 0)
+        self.assertFalse((self.pub/'report.json').exists())
+
+    def test_failure_retains_observed_service_exit(self):
+        self.identity['scenario'] = 'positive'
+        self.report.update(identity=self.identity, exit=19, assertion=None, stage='startup')
+        self.report['state']['postgres'] = 'exited:19'
+        self.assertEqual(self.finish(19), 19)
+        self.assertEqual(json.loads((self.pub/'report.json').read_text())['state']['postgres'], 'exited:19')

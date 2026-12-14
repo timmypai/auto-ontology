@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 
 const mode = process.argv[2];
 assert.ok(['given', 'import', 'read'].includes(mode));
-const origin = process.env.DEVFLOW_BASE_URL;
+const origin = process.env.AO_BASE_URL;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const identifier = 'AO-P1-SYNTH-001';
 const description = 'Synthetic persistence sample, no personal or production data.';

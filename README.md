@@ -8,14 +8,14 @@
 ## 需求與啟動
 
 需要 Linux、Docker Engine、支援 Git include／`!override`／`!reset` 的
-Docker Compose v2.24.4 以上、Git、Python 3、Bash 與 curl，並能連 GitHub 及官方映像倉庫。
-Compose v5.8.1 已作靜態解析；實際可用性以本 PR 的 CI 證據為準。
+Docker Compose v2.24.4 以上、Git、Python 3.10 以上 與 curl，並能連 GitHub 及官方映像倉庫。
+請使用本機 Docker 預設通訊端 `/var/run/docker.sock`。
 這是手動本機安裝入口，不會合併 PR 或部署正式環境。
 
 從乾淨 checkout 的根目錄執行：
 
 ```bash
-AO_LOCAL_INSTALL=1 bash .devflow/up.sh
+python3 -B scripts/ao.py up
 curl --noproxy '*' --fail http://127.0.0.1:18101/api/health
 ```
 
@@ -33,7 +33,7 @@ curl --noproxy '*' --fail http://127.0.0.1:18101/api/health
 ## 匯入與讀回
 
 1. 以本機管理員登入，開啟 **Settings → Import / Export**，或 `/settings/import-export`。
-2. 選 `.devflow/fixtures/model.yaml`。這份資料只有合成識別碼
+2. 選 `scripts/model.yaml`。這份資料只有合成識別碼
    `AO-P1-SYNTH-001` 及描述 `Synthetic persistence sample, no personal or production data.`。
    另含一組合成目錄／schema／table 中繼資料及 term 的代表關聯，因上游只列出有代表資料表的 term。
    這些是匯入的中繼資料，不會建立外部資料庫連線。
@@ -42,7 +42,7 @@ curl --noproxy '*' --fail http://127.0.0.1:18101/api/health
 5. 依下列命令重啟，再開啟全新無痕視窗登入，確認 `/terms` 的相同識別碼與內容仍存在。
 
 ```bash
-AO_LOCAL_INSTALL=1 bash .devflow/up.sh restart
+python3 -B scripts/ao.py restart
 ```
 
 這一階段不設定模型金鑰，不驗證 Chat、向量、重排或外部資料庫。
@@ -51,8 +51,8 @@ AO_LOCAL_INSTALL=1 bash .devflow/up.sh restart
 ## 停止與資料保存
 
 ```bash
-AO_LOCAL_INSTALL=1 bash .devflow/up.sh status
-AO_LOCAL_INSTALL=1 bash .devflow/up.sh down
+python3 -B scripts/ao.py status
+python3 -B scripts/ao.py down
 ```
 
 `down` 不帶 `--volumes`，保留專用卷。再次執行啟動命令會使用相同 `.env` 與卷。
@@ -60,21 +60,24 @@ AO_LOCAL_INSTALL=1 bash .devflow/up.sh down
 
 ## 驗證與來源
 
-原生離線檢查入口為 `.devflow/quality.sh` 及 `.devflow/test.sh`，僅在無憑證快照執行。
-完整 `.devflow/up.sh`／`.devflow/verify.sh` 在 GitHub-hosted CI 使用獨立 project、隨機臨時憑證、
-真 Chromium 登入匯入、重啟與全新會話讀回，另建合成哨兵 DB，檢查監聽埠、專用卷及建置內容。
-瀏覽器容器不掛 Docker socket，沒有 OpenAI key。head/base 結果與截圖保存在 CI evidence，
-離線契約測試不代表產品驗收通過。
+`up` 建立或啟動 `auto-ontology-local`。`status` 核對映像、版本、連接埠及健康端點 HTTP 200。
+`restart` 重啟資料庫與應用服務。健康檢查失敗時，命令回傳非零並顯示服務與網址。
+診斷只顯示時間及固定事件名稱。收集或遮蔽失敗時不顯示日誌。
+
+從專案根目錄執行 `python3 -B scripts/offline.py` 或 `python3 -B -m unittest discover -s tests -v`。
+離線測試使用合成資料，不能證明實際服務可用。
 
 上游：[NVIDIA/auto-ontology v1.3.0](https://github.com/NVIDIA/auto-ontology/tree/25318762ed36b717b4d87a6826e09ea42fccef3f)。
 上游著作權屬 NVIDIA CORPORATION & AFFILIATES，採 Apache-2.0；
 官方映像的 `/licenses/` 許可與第三方歸屬通知保持原樣。
 本 repo 修改範圍為 Compose 本機隔離覆寫、前端映像 revision 標記及驗收入口，沒有修改上游應用程式。
 
-## 原生 `ao-ci`
+## 原生 CI
 
-在可執行的私有 `TMPDIR` 下跑 `python3 -B scripts/offline.py`。這個入口使用 unittest discovery；必要套件缺失、空白、跳過或失敗均回傳非零。兩個原始測試模組仍需 `.devflow/`。其中 `test_failure_survives_workflow_recapture` 用合成程序替身執行原始 verify/capture，並在清理後再次 capture；這不是瀏覽器驗收。
-
-在新的 GitHub-hosted Linux runner 上，`.github/workflows/ao-ci.yml` 另跑 `python3 -B scripts/ao_ci.py`。它由 `AO_HEAD`、run ID 與 attempt 識別本次驗收，在暫存 checkout 執行 Compose 與 Chromium，不依賴 `.devflow/` 或 Hermes。需要 Docker Compose、Node/npm 及連線下載固定的上游來源、映像和 Playwright。不要在既有安裝執行。
-
-只有 push 到 `refs/heads/ao-c1-v2-a3-negative` 會在匯入後觸發 `AO_EXPECT_EMPTY_AFTER_IMPORT`，保留退出碼 47。同一 push 的獨立 `a2-negative` job 在臨時專案執行原版 `up.sh` 和 `verify.sh`，在 AC-3 Given 通過後更動對照資料庫的合成記錄，使 Then 失敗。它保留原退出碼並核對清理後再次執行 `capture.sh` 的報告逐檔不變。兩個 job 都應失敗並各上傳一份已核對的 `report.json`。報告只含識別資料、階段、服務狀態及有時間戳記的固定診斷詞，不上傳原始日誌、截圖或環境檔。其餘 push 與 PR 會重啟服務並以新瀏覽器會話讀回。離線測試無法取代 hosted 驗證。
+`.github/workflows/ao-ci.yml` 在 GitHub-hosted Linux 執行離線測試及 `python3 -B scripts/ao_ci.py`。
+驗收需要 Node、npm、Docker Compose、Chromium 和網路。不要在既有安裝執行。
+PR 的 `ao-pr` 與一般 push 的 `ao-push` 使用獨立專案、暫時密碼與對照資料庫。
+瀏覽器匯入後，驗收會重啟服務，再停止並重新啟動專案。每次都用新會話讀回原資料。
+只有 push 到 `refs/heads/ao-native-v1-negative` 的 `ao-negative` 會在匯入後觸發 `AO_EXPECT_EMPTY_AFTER_IMPORT`，預期退出碼為 47。
+報告核對實際 HEAD、事件、run、attempt、情境、服務狀態、時間與事件後才上傳 `report.json`。
+不公開截圖、原始日誌或環境檔。
