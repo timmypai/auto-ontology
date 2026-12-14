@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-UPSTREAM = "25318762ed36b717b4d87a6826e09ea42fccef3f"
+UPSTREAM = "f6a21107b6da9522f470114262e692e54c0c796a"
 
 
 class InstallationContract(unittest.TestCase):
@@ -148,6 +149,14 @@ elif 'inspect' in args:
     def test_compose_pins_release_and_keeps_database_private(self):
         compose = (ROOT / "deploy/compose.yml").read_text()
         overlay = (ROOT / "deploy/compose.local.yml").read_text()
+        self.assertIn("nvcr.io/nvidia/auto-ontology:1.4.0@sha256:"
+                      "b0e6fb80a03f82cb01f38c8222d6f09b6785ee547d5c513f0188bb74ea44080c", overlay)
+        for service in ("frontend-migrate", "auto-ontology-frontend"):
+            with self.subTest(service=service):
+                block = re.search(rf"^  {service}: *\n((?:    .*\n?| *\n| *#.*\n)*)", overlay, re.M)
+                self.assertIsNotNone(block, f"missing service {service}")
+                self.assertIn("    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.4.0}",
+                              block.group(1).splitlines())
         self.assertIn(f"#{UPSTREAM}:docker-compose.yml", compose)
         self.assertIn("127.0.0.1:${DEVFLOW_PORT:-18101}:3000", overlay)
         self.assertEqual(overlay.count("ports: !reset []"), 4)
@@ -159,7 +168,8 @@ elif 'inspect' in args:
 
     def test_image_preserves_upstream_and_does_not_copy_private_files(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
-        self.assertIn("nvcr.io/nvidia/auto-ontology-frontend:1.3.0@sha256:", dockerfile)
+        self.assertIn("FROM nvcr.io/nvidia/auto-ontology-frontend:1.4.0@sha256:"
+                      "87f3213516b3d77928136523ee92afe1044567ffae0e8573efc894e6f7e494dc", dockerfile.splitlines())
         self.assertIn("org.opencontainers.image.revision", dockerfile)
         self.assertNotIn("COPY .", dockerfile)
         patterns = (ROOT / ".dockerignore").read_text().splitlines()
