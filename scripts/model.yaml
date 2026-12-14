@@ -1,0 +1,20 @@
+# Entirely synthetic. The portable identifier is also visible in the term name.
+data_layer:
+  databases:
+    - id: AO-P1-SYNTH-DB
+      dialect: postgresql
+      schemas:
+        - id: AO-P1-SYNTH-SCHEMA
+          name: synthetic
+          database_name: synthetic_catalog
+          tables:
+            - id: AO-P1-SYNTH-TABLE
+              name: synthetic_sample
+              description: Synthetic catalog metadata only, no external connection.
+              columns: []
+semantic_layer:
+  terms:
+    - id: AO-P1-SYNTH-001
+      name: AO-P1-SYNTH-001
+      description: Synthetic persistence sample, no personal or production data.
+      represents: [AO-P1-SYNTH-TABLE]
