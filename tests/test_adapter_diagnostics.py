@@ -167,6 +167,21 @@ exec "{sys.executable}" "$@"''')
         self.assertNotIn(SECRET, result.stdout + result.stderr)
         self.assertFalse(self.out.exists())
 
+    def test_non_ci_partial_capture_requires_mask_input(self):
+        (self.root / 'live').touch()
+        (self.root / 'logs-fail').touch()
+        source = self.root / 'deploy/.env'
+        source.parent.mkdir()
+        self.out = self.flow / 'diagnostics/repro'
+        for case in ('missing', 'empty'):
+            with self.subTest(source=case):
+                if case == 'empty':
+                    source.touch()
+                result = self.step('capture', PROJECT, 'repro')
+                self.assertEqual(result.returncode, 0)
+                self.assertNotIn(SECRET, result.stdout + result.stderr)
+                self.assertFalse(self.out.exists())
+
     def test_partial_logs_are_not_published(self):
         (self.root / 'logs-fail').touch()
         self.verify(47)

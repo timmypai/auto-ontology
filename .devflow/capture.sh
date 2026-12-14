@@ -49,10 +49,9 @@ stage=$(mktemp -d -- "$(dirname -- "$root")/.capture.XXXXXXXX") || exit 0
 trap 'rm -rf -- "$stage"' EXIT
 out="$stage/report"
 mkdir -p "$out/logs" || exit 0
-if $strict_ci; then
-  cp -- "$source_env" "$stage/mask.env" && [[ -s $stage/mask.env ]] || exit 0
-  source_env="$stage/mask.env"
-fi
+[[ -f $source_env && -r $source_env ]] || exit 0
+cp -- "$source_env" "$stage/mask.env" && [[ -s $stage/mask.env ]] || exit 0
+source_env="$stage/mask.env"
 err="$out/errors.txt"
 lines=${DEVFLOW_DIAG_LOG_LINES:-2000}
 filter=(--filter "label=com.docker.compose.project=$project")
