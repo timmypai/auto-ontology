@@ -2,5 +2,5 @@
 # Full upstream commit, not a moving tag. Requires Compose with Git includes.
 include:
   - path:
-      - https://github.com/NVIDIA/auto-ontology.git#25318762ed36b717b4d87a6826e09ea42fccef3f:docker-compose.yml
+      - https://github.com/NVIDIA/auto-ontology.git#f6a21107b6da9522f470114262e692e54c0c796a:docker-compose.yml
       - ./compose.local.yml

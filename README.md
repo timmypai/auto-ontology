@@ -1,7 +1,7 @@
 # 本機 NVIDIA Auto Ontology
 
-此配接使用 NVIDIA Auto Ontology **v1.3.0**，固定上游 commit
-`25318762ed36b717b4d87a6826e09ea42fccef3f` 與三個官方映像 digest。
+此配接使用 NVIDIA Auto Ontology **v1.4.0**，固定上游 commit
+`f6a21107b6da9522f470114262e692e54c0c796a` 與三個官方映像 digest。
 保留 PostgreSQL、Alembic、Prisma、ingestion 及網頁，不啟用 pgAdmin。
 僅前端公開在 `http://127.0.0.1:18101`；DB、backend、ingestion 沒有宿主連接埠。
 
@@ -9,7 +9,7 @@
 
 需要 Linux、Docker Engine、支援 Git include／`!override`／`!reset` 的
 Docker Compose v2.24.4 以上、Git、Python 3、Bash 與 curl，並能連 GitHub 及官方映像倉庫。
-Compose v5.8.1 已作靜態解析；實際可用性以本 PR 的 CI 證據為準。
+此版本的匯入、重啟與讀回須以相同 commit 的 CI 結果確認。
 這是手動本機安裝入口，不會合併 PR 或部署正式環境。
 
 從乾淨 checkout 的根目錄執行：
@@ -46,7 +46,7 @@ AO_LOCAL_INSTALL=1 bash .devflow/up.sh restart
 ```
 
 這一階段不設定模型金鑰，不驗證 Chat、向量、重排或外部資料庫。
-上游 v1.3.0 的已知 certifi／thrift 風險未在此配接修復；不要對此版本提供真實模型憑證或外部倉庫連線。
+上游 v1.4.0 已修復 certifi 與 thrift 的已知漏洞，但 filelock 仍有已知風險；不要對此版本提供真實模型憑證或外部倉庫連線。
 
 ## 停止與資料保存
 
@@ -66,7 +66,7 @@ AO_LOCAL_INSTALL=1 bash .devflow/up.sh down
 瀏覽器容器不掛 Docker socket，沒有 OpenAI key。head/base 結果與截圖保存在 CI evidence，
 離線契約測試不代表產品驗收通過。
 
-上游：[NVIDIA/auto-ontology v1.3.0](https://github.com/NVIDIA/auto-ontology/tree/25318762ed36b717b4d87a6826e09ea42fccef3f)。
+上游：[NVIDIA/auto-ontology v1.4.0](https://github.com/NVIDIA/auto-ontology/tree/f6a21107b6da9522f470114262e692e54c0c796a)。
 上游著作權屬 NVIDIA CORPORATION & AFFILIATES，採 Apache-2.0；
 官方映像的 `/licenses/` 許可與第三方歸屬通知保持原樣。
 本 repo 修改範圍為 Compose 本機隔離覆寫、前端映像 revision 標記及驗收入口，沒有修改上游應用程式。

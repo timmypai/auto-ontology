@@ -42,7 +42,7 @@ services:
     container_name: !reset null
     ports: !reset []
   auto-ontology:
-    image: &backend-image nvcr.io/nvidia/auto-ontology:1.3.0@sha256:20e1a20758b99aa51901aefb64e48191368d3d263ec067e5021c8ba5ff907c65
+    image: &backend-image nvcr.io/nvidia/auto-ontology:1.4.0@sha256:b0e6fb80a03f82cb01f38c8222d6f09b6785ee547d5c513f0188bb74ea44080c
     build: !reset null
     container_name: !reset null
     ports: !reset []
@@ -65,7 +65,7 @@ services:
     environment: !override
       <<: *backend-env
   frontend-migrate:
-    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.3.0}
+    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.4.0}
     build: !override
       context: ${AO_ROOT:?use the documented startup command}
       dockerfile: Dockerfile
@@ -76,7 +76,7 @@ services:
     environment: !override
       <<: *frontend-env
   auto-ontology-frontend:
-    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.3.0}
+    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.4.0}
     build: !override
       context: ${AO_ROOT:?use the documented startup command}
       dockerfile: Dockerfile
