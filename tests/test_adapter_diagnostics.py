@@ -49,8 +49,9 @@ class AdapterDiagnostics(unittest.TestCase):
           'rm -fv '*) touch "$HOME/removed-control";;
           ps*) case "$*" in *"project=ci-auto-ontology-fixture"*) ;; *) exit 0;; esac
                test -f "$HOME/live" || exit 0
-               case "$2" in -aq) echo 123abc;; *) echo 'ps fixture-literal-987654'; echo 'warning fixture-literal-987654' >&2;; esac;;
-          inspect*) case "$*" in *'.State'*) echo '{"ExitCode":19,"Error":"fixture-literal-987654"}';; *) echo frontend;; esac;;
+               case "$2" in -aq) echo 123abc; test ! -f "$HOME/ids-fail";;
+                 *) echo 'ps fixture-literal-987654'; echo 'warning fixture-literal-987654' >&2; test ! -f "$HOME/ps-fail";; esac;;
+          inspect*) case "$*" in *'.State'*) echo '{"ExitCode":19,"Error":"fixture-literal-987654"}'; test ! -f "$HOME/state-fail";; *) echo frontend;; esac;;
           logs*) echo 'service unavailable fixture-literal-987654'; test ! -f "$HOME/logs-fail";;
           *) exit 91;; esac''')
         self.command('python3', f'''if [ "$1 $2" = '.devflow/acceptance.py gate' ]; then exit "${{GATE_STATUS:-47}}"; fi
@@ -131,6 +132,40 @@ exec "{sys.executable}" "$@"''')
         for content in files.values():
             self.assertNotIn('POSTGRES_PASSWORD=', content)
             self.assertNotIn(SECRET, content)
+
+    def test_non_ci_partial_collection(self):
+        (self.root / 'deploy').mkdir()
+        shutil.copy(self.source, self.root / 'deploy/.env')
+        (self.root / 'live').touch()
+        log = 'logs/frontend-123abc.log'
+        for label, failure, omitted in [
+            ('repro', 'logs-fail', {log}),
+            ('deploy-failed', 'state-fail', {'state.jsonl'}),
+            ('deploy-failed', 'ps-fail', {'ps.jsonl'}),
+            ('repro', 'ids-fail', {'state.jsonl', log}),
+        ]:
+            with self.subTest(label=label, failure=failure):
+                self.out = self.flow / 'diagnostics' / label
+                marker = self.root / failure
+                marker.touch()
+                result = self.step('capture', PROJECT, label)
+                marker.unlink()
+                self.assertEqual(result.returncode, 0)
+                files = self.snapshot()
+                self.assertIn('manifest.json', files)
+                manifest = json.loads(files['manifest.json'])
+                self.assertEqual(manifest['label'], label)
+                self.assertEqual(manifest['containers'], None if failure == 'ids-fail' else 1)
+                self.assertTrue(omitted.isdisjoint(files))
+                for name in {'ps.jsonl', 'state.jsonl', log, 'health-body.txt'} - omitted:
+                    self.assertIn('<REDACTED>', files[name])
+                self.assertNotIn(SECRET, ''.join(files.values()) + result.stdout + result.stderr)
+
+        (self.root / 'mask-fails').touch()
+        result = self.step('capture', PROJECT, label)
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertFalse(self.out.exists())
 
     def test_partial_logs_are_not_published(self):
         (self.root / 'logs-fail').touch()

@@ -20,7 +20,9 @@ source_env=deploy/.env
 health_url="http://127.0.0.1:${DEVFLOW_PORT}${DEVFLOW_HEALTH_PATH}"
 verify_exit=null
 identity=
+strict_ci=false
 if [[ $label == ci && ${GITHUB_ACTIONS:-} == true ]]; then
+  strict_ci=true
   # The workflow calls again with the default project after verify removed the env.
   # Bind the receipt to startup's env path, project, and this Actions attempt.
   if [[ -n ${AO_ENV_FILE:-} && ${AO_PROJECT:-} == ci-auto-ontology* &&
@@ -47,7 +49,7 @@ stage=$(mktemp -d -- "$(dirname -- "$root")/.capture.XXXXXXXX") || exit 0
 trap 'rm -rf -- "$stage"' EXIT
 out="$stage/report"
 mkdir -p "$out/logs" || exit 0
-if [[ $label == ci && ${GITHUB_ACTIONS:-} == true ]]; then
+if $strict_ci; then
   cp -- "$source_env" "$stage/mask.env" && [[ -s $stage/mask.env ]] || exit 0
   source_env="$stage/mask.env"
 fi
@@ -55,16 +57,32 @@ err="$out/errors.txt"
 lines=${DEVFLOW_DIAG_LOG_LINES:-2000}
 filter=(--filter "label=com.docker.compose.project=$project")
 
-docker ps -a "${filter[@]}" --format '{{json .}}' >"$out/ps.jsonl" 2>>"$err" || exit 0
-listing=$(docker ps -aq "${filter[@]}" 2>>"$err") || exit 0
+if ! docker ps -a "${filter[@]}" --format '{{json .}}' >"$out/ps.jsonl" 2>>"$err"; then
+  $strict_ci && exit 0
+  rm -f "$out/ps.jsonl" || exit 0
+fi
 ids=()
-if [[ -n $listing ]]; then mapfile -t ids <<<"$listing"; fi
+if listing=$(docker ps -aq "${filter[@]}" 2>>"$err"); then
+  if [[ -n $listing ]]; then mapfile -t ids <<<"$listing"; fi
+  count=${#ids[@]}
+else
+  $strict_ci && exit 0
+  count=null
+fi
 fmt='{"name":{{json .Name}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"image":{{json .Config.Image}},"image_id":{{json .Image}},"restart_count":{{.RestartCount}},"state":{{json .State}}}'
 for id in "${ids[@]}"; do
-  docker inspect --format "$fmt" "$id" >>"$out/state.jsonl" 2>>"$err" || exit 0
-  svc=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null)
+  if state=$(docker inspect --format "$fmt" "$id" 2>>"$err"); then
+    printf '%s\n' "$state" >>"$out/state.jsonl" || exit 0
+  elif $strict_ci; then
+    exit 0
+  fi
+  svc=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null) || svc=container
   [[ $svc =~ ^[A-Za-z0-9._-]+$ ]] || svc=container
-  docker logs --timestamps ${since:+--since "$since"} "$id" 2>&1 | tail -n "$lines" >"$out/logs/$svc-${id:0:12}.log" || exit 0
+  log="$out/logs/$svc-${id:0:12}.log"
+  if ! docker logs --timestamps ${since:+--since "$since"} "$id" 2>&1 | tail -n "$lines" >"$log"; then
+    $strict_ci && exit 0
+    rm -f "$log" || exit 0
+  fi
 done
 
 if [[ -n ${DEVFLOW_HEALTH_PATH:-} && -n ${DEVFLOW_PORT:-} ]]; then
@@ -81,8 +99,8 @@ fi
 
 sha=${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}
 [[ $sha =~ ^[0-9a-f]*$ ]] || sha=
-printf '{"label":"%s","project":"%s","since":"%s","captured_at":"%s","git_sha":"%s","containers":%d,"verify_exit":%s}\n' \
-  "$label" "$project" "$since" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "${#ids[@]}" "$verify_exit" >"$out/manifest.json"
+printf '{"label":"%s","project":"%s","since":"%s","captured_at":"%s","git_sha":"%s","containers":%s,"verify_exit":%s}\n' \
+  "$label" "$project" "$since" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$count" "$verify_exit" >"$out/manifest.json"
 
 if ! python3 .devflow/redact.py "$source_env" "$out" >/dev/null 2>&1; then
   echo 'capture: diagnostics withheld because redaction failed' >&2
@@ -94,5 +112,5 @@ if [[ -n $identity && $verify_exit != null ]]; then
 fi
 mv -T -- "$out" "$destination" || exit 0
 
-echo "capture: $label -> $destination (${#ids[@]} containers)"
+echo "capture: $label -> $destination ($count containers)"
 exit 0
