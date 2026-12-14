@@ -54,6 +54,10 @@ class AdapterDiagnostics(unittest.TestCase):
           logs*) echo 'service unavailable fixture-literal-987654'; test ! -f "$HOME/logs-fail";;
           *) exit 91;; esac''')
         self.command('python3', f'''if [ "$1 $2" = '.devflow/acceptance.py gate' ]; then exit "${{GATE_STATUS:-47}}"; fi
+if [ "$1" = .devflow/redact.py ] && [ -f "$HOME/require-snapshot" ]; then
+    test "$2" != "$AO_ENV_FILE" && cmp -s "$2" "$AO_ENV_FILE" || exit 12
+    test "$(stat -c %a "$(dirname "$2")")" = 700 || exit 12
+fi
 if [ "$1" = .devflow/redact.py ] && [ -f "$HOME/mask-fails" ]; then
     if [ -d .devflow/diagnostics/ci ]; then touch "$HOME/published-early"; fi
     echo 'partial fixture-literal-987654' >&2; exit 12
@@ -115,6 +119,18 @@ exec "{sys.executable}" "$@"''')
         self.assertFalse((self.root / 'published-early').exists())
         self.fallback()
         self.assertFalse(self.snapshot())
+
+    def test_private_mask_input_for_health_and_capture(self):
+        (self.root / 'require-snapshot').touch()
+        self.verify(47)
+        health = self.flow / 'evidence/logs/health.txt'
+        self.assertTrue(health.is_file(), 'no health evidence from a private mask input')
+        self.assertIn('<REDACTED>', health.read_text())
+        files = self.snapshot()
+        self.assertIn('<REDACTED>', files['ps.jsonl'])
+        for content in files.values():
+            self.assertNotIn('POSTGRES_PASSWORD=', content)
+            self.assertNotIn(SECRET, content)
 
     def test_partial_logs_are_not_published(self):
         (self.root / 'logs-fail').touch()

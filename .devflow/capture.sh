@@ -43,9 +43,14 @@ else
 fi
 # Stage beside the artifact directory, so publication is a same-filesystem rename.
 mkdir -p -- "$root" || exit 0
-out=$(mktemp -d -- "$(dirname -- "$root")/.capture.XXXXXXXX") || exit 0
-trap 'rm -rf -- "$out"' EXIT
-mkdir "$out/logs" || exit 0
+stage=$(mktemp -d -- "$(dirname -- "$root")/.capture.XXXXXXXX") || exit 0
+trap 'rm -rf -- "$stage"' EXIT
+out="$stage/report"
+mkdir -p "$out/logs" || exit 0
+if [[ $label == ci && ${GITHUB_ACTIONS:-} == true ]]; then
+  cp -- "$source_env" "$stage/mask.env" && [[ -s $stage/mask.env ]] || exit 0
+  source_env="$stage/mask.env"
+fi
 err="$out/errors.txt"
 lines=${DEVFLOW_DIAG_LOG_LINES:-2000}
 filter=(--filter "label=com.docker.compose.project=$project")
@@ -88,6 +93,6 @@ if [[ -n $identity && $verify_exit != null ]]; then
   printf '%s\n' "$identity" >"$out/.attempt" || exit 0
 fi
 mv -T -- "$out" "$destination" || exit 0
-trap - EXIT
+
 echo "capture: $label -> $destination (${#ids[@]} containers)"
 exit 0

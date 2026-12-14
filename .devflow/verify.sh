@@ -88,8 +88,9 @@ if [[ -n ${DEVFLOW_SERVICE:-} ]]; then
     health=failed; echo "FAIL health（隔離服務未啟動或無法存取，情境不跑）"
   fi
   if [[ $health_log != "$E/logs/health.txt" && -f $health_log &&
-        ${AO_PROJECT:-} == ci-auto-ontology* && -s ${AO_ENV_FILE:-} ]]; then
-    if python3 .devflow/redact.py "$AO_ENV_FILE" "$health_log" >/dev/null 2>&1; then
+        ${AO_PROJECT:-} == ci-auto-ontology* && -f ${AO_ENV_FILE:-} ]]; then
+    if cp -- "$AO_ENV_FILE" "$work/mask.env" && [[ -s $work/mask.env ]] &&
+       python3 .devflow/redact.py "$work/mask.env" "$health_log" >/dev/null 2>&1; then
       mv -- "$health_log" "$E/logs/health.txt"
     fi
   fi
