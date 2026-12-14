@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -150,7 +151,12 @@ elif 'inspect' in args:
         overlay = (ROOT / "deploy/compose.local.yml").read_text()
         self.assertIn("nvcr.io/nvidia/auto-ontology:1.4.0@sha256:"
                       "b0e6fb80a03f82cb01f38c8222d6f09b6785ee547d5c513f0188bb74ea44080c", overlay)
-        self.assertEqual(overlay.count("${DEVFLOW_IMAGE:-auto-ontology-local:1.4.0}"), 2)
+        for service in ("frontend-migrate", "auto-ontology-frontend"):
+            with self.subTest(service=service):
+                block = re.search(rf"^  {service}: *\n((?:    .*\n?| *\n| *#.*\n)*)", overlay, re.M)
+                self.assertIsNotNone(block, f"missing service {service}")
+                self.assertIn("    image: ${DEVFLOW_IMAGE:-auto-ontology-local:1.4.0}",
+                              block.group(1).splitlines())
         self.assertIn(f"#{UPSTREAM}:docker-compose.yml", compose)
         self.assertIn("127.0.0.1:${DEVFLOW_PORT:-18101}:3000", overlay)
         self.assertEqual(overlay.count("ports: !reset []"), 4)
