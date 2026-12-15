@@ -1,8 +1,6 @@
 deploy/.env
 .venv-test/
-.devflow/evidence/
-.devflow/diagnostics/
-.devflow/ui/node_modules/
 .metrics/
 target/coverage/
 target/mutation-workers/
+__pycache__/
