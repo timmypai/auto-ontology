@@ -81,3 +81,46 @@ PR 的 `ao-pr` 與一般 push 的 `ao-push` 使用獨立專案、暫時密碼與
 只有 push 到 `refs/heads/ao-native-v1-negative` 的 `ao-negative` 會在匯入後觸發 `AO_EXPECT_EMPTY_AFTER_IMPORT`，預期退出碼為 47。
 報告核對實際 HEAD、事件、run、attempt、情境、服務狀態、時間與事件後才上傳 `report.json`。
 不公開截圖、原始日誌或環境檔。
+
+## 在獨立主機驗收兩個版本
+
+請在可信任的乾淨候選版 Git 根目錄執行。使用 Python 3.10 以上版本。兩個提交都必須已在本機。
+工具只讀取 `git archive` 內通過 SHA256 白名單的七個檔案。A1 限用本版的 Compose、Dockerfile、建置排除規則、`ao.py`、瀏覽器腳本和模型。更新這些輸入時必須另行審查指紋。
+
+實機驗收需要授權、專用 Linux Docker daemon、Compose Git include、網路、Node、npm 和 Chromium 系統函式庫。使用乾淨的 shell 和可信的 PATH。不要設定 Docker、Compose、AO、Postgres 或應用程式環境變數。請勿在既有安裝或其他人共用的 daemon 執行。檢查名稱及埠號不能鎖住其他程序。
+
+```sh
+rev=$(git rev-parse HEAD)
+python3 -B scripts/ao_verify.py --revision a0ef8dc4b4f05b6886541d86a092b0840dee5374
+python3 -B scripts/ao_verify.py --revision "$rev"
+```
+
+預設在暫存目錄安裝 Playwright 1.58.2 和 Chromium。若已安裝，可在兩個命令都加上 `--node-modules /opt/ao/node_modules --browsers /opt/ao/ms-playwright`。只可指定可信任的絕對路徑。前者須含同版的 `playwright` 和 `playwright-core`。後者是相符的瀏覽器快取目錄。Compose 仍可能下載上游檔案和映像。
+
+每次使用隨機 `ao-test-` 專案、暫時登入資料和空閒的 loopback 埠。新瀏覽器工作階段先確認資料不存在，再匯入。服務重啟及保留資料卷停機再啟動後，各以新工作階段比對畫面與資料庫中的同一筆 ID 和內容。成功時 JSON 的 `passed` 和 `cleanup` 皆為 `true`。啟動失敗也會嘗試清理該測試專案、卷和映像標籤。強制中斷或 Docker 故障可能留下資源。請依報告的專案名稱查核。共用的下載及建置快取不會清除。
+
+## 離線封裝與比對
+
+在同一個 Git 根目錄執行。指定新的 `.tar` 檔名，不可含路徑。封裝不含工作目錄修改、`.env` 或上游映像。
+
+```sh
+rev=$(git rev-parse HEAD)
+python3 -B scripts/ao_release.py package --revision "$rev" --artifact candidate.tar
+```
+
+從可信任的封裝紀錄取得 `sha256`，將它設為 `digest`。雜湊不是簽章。驗證會以本機 Git 重新產生封裝，逐位元組核對。
+
+```sh
+python3 -B scripts/ao_release.py verify --revision "$rev" --artifact candidate.tar --sha256 "$digest"
+```
+
+## 另行授權後建立全新本機目標
+
+以下命令只適用於獨立測試主機，不可用於正式環境或升級。專案名稱須符合 `ao-release-[a-z][a-z0-9]{0,23}`。選用 1024 至 65535 的空閒埠，排除 18101。只綁定 `127.0.0.1`。家目錄必須在儲存庫外。`deploy` 會建立私有的 `~/.ao-release-demo.login`，請勿分享或提交。即使失敗也不回滾或刪除持久資源。請先查核殘留狀態，不要直接重試。
+
+```sh
+python3 -B scripts/ao_release.py deploy --revision "$rev" --artifact candidate.tar --sha256 "$digest" --project ao-release-demo --port 19234
+python3 -B scripts/ao_release.py status --revision "$rev" --artifact candidate.tar --sha256 "$digest" --project ao-release-demo --port 19234
+```
+
+建置時工具只在暫存 Dockerfile 加上封裝 SHA256 標籤。`status` 核對執行中的前端映像 ID、提交與封裝標籤、實際埠、資料庫卷和健康端點。它不讀取登入檔，也不會啟動服務。這些檢查信任本機 Docker 和 Git，不能證明遠端部署或上游來源的真實性。
