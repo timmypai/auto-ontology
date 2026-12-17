@@ -91,7 +91,7 @@ PR 的 `ao-pr` 與一般 push 的 `ao-push` 使用獨立專案、暫時密碼與
 
 ```sh
 rev=$(git rev-parse HEAD)
-python3 -B scripts/ao_verify.py --revision 897efab8e2a26101ea2edded3e81117c302cb7fa
+python3 -B scripts/ao_verify.py --revision a0ef8dc4b4f05b6886541d86a092b0840dee5374
 python3 -B scripts/ao_verify.py --revision "$rev"
 ```
 
