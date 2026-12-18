@@ -15,6 +15,15 @@ class Discovery(unittest.TestCase):
         suite = unittest.TestLoader().discover(str(SCRIPTS.parent/'tests'))
         self.assertTrue(offline.covered(SCRIPTS.parent/'tests', list(offline.cases(suite))))
 
+    def test_rejects_missing_release_and_verify_cases(self):
+        directory = SCRIPTS.parent/'tests'
+        tests = list(offline.cases(unittest.TestLoader().discover(str(directory))))
+        for case in tests:
+            if case.__class__.__module__ in ('test_ao_release', 'test_ao_verify'):
+                with self.subTest(missing=case.id()):
+                    remaining = [other for other in tests if other is not case]
+                    self.assertFalse(offline.covered(directory, remaining))
+
     def test_discovery_rejects_missing_empty_failed_and_skipped(self):
         cmd = [sys.executable, '-B', '-c', f'import sys;sys.path.insert(0,{str(SCRIPTS)!r});import offline;from pathlib import Path;sys.exit(offline.check(Path.cwd()))']
         with tempfile.TemporaryDirectory() as tmp:
